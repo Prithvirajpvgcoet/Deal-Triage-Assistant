@@ -71,8 +71,8 @@ export default function App() {
           ? listTab
           : activeNav === "follow_ups"
           ? "waiting"
-          : activeNav === "resolved"
-          ? "resolved"
+          : activeNav === "reports"
+          ? "reports"
           : "all";
 
       const data = await getCases({
@@ -182,7 +182,7 @@ export default function App() {
       await submitDecision(draftId, action, editedText, overrideReason);
       await refreshSelectedAndList();
       if (action === "approve" && currentDealId) {
-        showToast(`${currentDealId} approved and moved to Resolved.`);
+        showToast(`${currentDealId} message approved — moved to Follow-ups.`);
       }
     } catch (err) {
       setErrorMsg(err.message);
@@ -417,6 +417,16 @@ export default function App() {
                       <td>{c.days_waiting}d</td>
                       <td>{c.days_left}d</td>
                       <td>
+                        {c.status === "Approved" && (
+                          <button
+                            type="button"
+                            className="btn-send-sim"
+                            disabled={busy}
+                            onClick={() => handleSendSimulated(c.id, null)}
+                          >
+                            Send (simulated)
+                          </button>
+                        )}
                         {c.status === "Waiting" && (
                           <button
                             type="button"
@@ -441,11 +451,11 @@ export default function App() {
           </div>
         )}
 
-        {activeNav === "resolved" && (
+        {activeNav === "reports" && (
           <div className="card table-card">
-            <h2>Resolved (Approved, Recovered & Dismissed deals)</h2>
+            <h2>Reports (Recovered & Dismissed deals)</h2>
             {caseSummary.cases.length === 0 ? (
-              <p className="muted-dark">No approved, recovered, or dismissed deals yet.</p>
+              <p className="muted-dark">No recovered or dismissed deals yet.</p>
             ) : (
               <table className="simple-table">
                 <thead>
@@ -453,9 +463,8 @@ export default function App() {
                     <th>Deal ID</th>
                     <th>Type</th>
                     <th>Buyer</th>
-                    <th>Status</th>
+                    <th>Outcome</th>
                     <th>Delivered</th>
-                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -479,18 +488,6 @@ export default function App() {
                         <span className="status-chip">{c.status}</span>
                       </td>
                       <td>{c.delivered_pct}%</td>
-                      <td>
-                        {c.status === "Approved" && (
-                          <button
-                            type="button"
-                            className="btn-send-sim"
-                            disabled={busy}
-                            onClick={() => handleSendSimulated(c.id, null)}
-                          >
-                            Send (simulated)
-                          </button>
-                        )}
-                      </td>
                     </tr>
                   ))}
                 </tbody>

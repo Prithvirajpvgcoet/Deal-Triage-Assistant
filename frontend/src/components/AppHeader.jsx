@@ -23,7 +23,7 @@ export default function AppHeader({
     { id: "today", label: "Today" },
     { id: "all_deals", label: "All deals" },
     { id: "follow_ups", label: "Follow-ups" },
-    { id: "resolved", label: "Resolved" },
+    { id: "reports", label: "Reports" },
   ];
   if (demoMode) {
     navItems.push({ id: "demo", label: "Demo tools" });

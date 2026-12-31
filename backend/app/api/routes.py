@@ -313,9 +313,9 @@ async def list_cases(
             if s.status in {"New", "Reopened"} and s.days_left <= 3
         ]
     elif tab == "waiting":
-        filtered = [s for s in filtered if s.status in {"Waiting", "Fix applied"}]
-    elif tab in {"resolved", "reports"}:
-        filtered = [s for s in filtered if s.status in {"Approved", "Recovered", "Dismissed"}]
+        filtered = [s for s in filtered if s.status in {"Approved", "Waiting", "Fix applied"}]
+    elif tab in {"reports", "resolved"}:
+        filtered = [s for s in filtered if s.status in {"Recovered", "Dismissed"}]
 
     if cause:
         filtered = [s for s in filtered if s.primary_cause == cause]

@@ -118,14 +118,14 @@ def test_v2_api_workflow_send_and_recovery(tmp_path: Path):
         )
         assert ok_approve.status_code == 200
 
-        # Once approved, deal leaves Today (priority) and appears in Resolved
+        # Once message is approved, deal leaves Today (priority) and waits in Follow-ups
         assert all(
             c["deal_id"] != "DEAL101"
             for c in client.get("/cases?tab=priority").json()["cases"]
         )
         assert any(
             c["deal_id"] == "DEAL101"
-            for c in client.get("/cases?tab=resolved").json()["cases"]
+            for c in client.get("/cases?tab=waiting").json()["cases"]
         )
 
         sent = client.post(f"/cases/{case_id}/send", json={"draft_id": buyer_draft["id"]})
