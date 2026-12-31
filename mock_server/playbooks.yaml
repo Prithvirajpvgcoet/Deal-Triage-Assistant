@@ -1,0 +1,60 @@
+blocked_creative:
+  title: Creative is blocked
+  owner: Publisher and buyer
+  steps:
+    - Check which ad quality or category rule blocked the creative
+    - Ask the buyer to submit a compliant creative or request an exception
+    - Confirm the creative status changes to approved
+    - Recheck delivery after the change
+  message_template: >
+    Hi team, {deal_id} has delivered {delivered} of {target} impressions ({pace_pct}% pace)
+    with {days_left} days left. The creative is currently blocked. Can you review and
+    resubmit an approved creative?
+
+high_floor:
+  title: Floor above average bid
+  owner: Publisher or buyer
+  steps:
+    - Confirm the floor can be changed under the deal terms
+    - Ask the buyer to raise the bid, or approve a lower floor
+    - Recheck delivery after the change
+  message_template: >
+    Hi team, {deal_id} has delivered {delivered} of {target} impressions ({pace_pct}% pace)
+    and has {days_left} days left. The average bid of {avg_bid} is below the {floor} floor.
+    Can you raise the bid?
+
+low_bid_rate:
+  title: Buyer is rarely bidding
+  owner: Buyer or DSP
+  steps:
+    - Check DSP seat targeting and campaign budget caps
+    - Inspect bidder timeout and QPS throttling logs
+    - Confirm bid rate recovers above 5%
+    - Recheck delivery after the change
+  message_template: >
+    Hi team, {deal_id} is pacing at {pace_pct}% ({delivered} of {target} impressions) with
+    {days_left} days left. Bid rate is {bid_rate_pct}%, below the 5% threshold. Can you
+    check DSP seat targeting and bidder logs?
+
+narrow_targeting:
+  title: Targeting is too narrow
+  owner: Publisher
+  steps:
+    - Review geo, device, and audience restrictions on the deal
+    - Broaden inventory or segment targeting to increase eligible bid requests
+    - Recheck delivery after the change
+  message_template: >
+    Hi team, {deal_id} has only {bid_requests} bid requests against a {target} impression
+    target ({pace_pct}% pace). Broadening targeting should unlock additional supply.
+
+pacing_behind:
+  title: Behind pace, cause unclear
+  owner: Ad-ops
+  steps:
+    - Review buyer daily budget and DSP pacing settings
+    - Verify deal ID mapping on both publisher and DSP sides
+    - Recheck delivery after the change
+  message_template: >
+    Hi team, {deal_id} is pacing at {pace_pct}% ({delivered} of {target} impressions) with
+    {days_left} days left, and no single rule threshold was triggered. Please review
+    pacing caps on the buyer side.

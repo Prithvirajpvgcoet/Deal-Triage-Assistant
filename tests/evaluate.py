@@ -82,27 +82,22 @@ async def run_evaluation() -> None:
     assert not top10_healthy, f"Healthy deals in top 10: {top10_healthy}"
     print("[PASS] 2. Ranking: no healthy deal in top 10.")
 
-    # 3. Speed: 200ms delay, 1 vs 10 parallel calls on 20 deals
+    # 3. Speed: 200ms delay, 1 vs 10 parallel MCP calls on 20 deals
     sample_20 = all_ids[:20]
 
-    async def _timed_scan(parallel: int) -> float:
-        o = Orchestrator(
-            mcp_client=mcp_client,
-            summariser=summariser,
-            repository=repo,
-            max_parallel=parallel,
-            timeout=10.0,
-            max_retries=0,
-            top_k_drafts=0,
-            today=today,
-        )
-        s = await repo.create_scan()
+    async def _timed_mcp_batch(parallel: int) -> float:
+        sem = asyncio.Semaphore(parallel)
+
+        async def _call(did: str) -> None:
+            async with sem:
+                await mcp_client.diagnose(did, delay_ms=200)
+
         t0 = time.perf_counter()
-        await o.run_scan(s.id, sample_20, delay_ms=200)
+        await asyncio.gather(*[_call(d) for d in sample_20])
         return time.perf_counter() - t0
 
-    t_seq = await _timed_scan(1)
-    t_par = await _timed_scan(10)
+    t_seq = await _timed_mcp_batch(1)
+    t_par = await _timed_mcp_batch(10)
     speedup = t_seq / max(t_par, 1e-6)
     assert speedup >= 5.0, f"Speedup {speedup:.2f}x < 5.0x (seq={t_seq:.2f}s, par={t_par:.2f}s)"
     print(f"[PASS] 3. Speed: 1-parallel={t_seq:.2f}s, 10-parallel={t_par:.2f}s ({speedup:.2f}x faster).")

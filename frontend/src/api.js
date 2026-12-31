@@ -6,20 +6,26 @@ async function request(path, options = {}) {
     ...options,
   });
   if (!res.ok) {
-    const detail = await res.text();
-    throw new Error(`HTTP ${res.status}: ${detail}`);
+    let detail = await res.text();
+    try {
+      const parsed = JSON.parse(detail);
+      if (parsed.detail) detail = parsed.detail;
+    } catch {
+      // keep raw text
+    }
+    throw new Error(detail || `HTTP ${res.status}`);
   }
   return res.json();
 }
 
-export function fetchSampleDeals() {
-  return request("/deals/sample");
+export function getMeta() {
+  return request("/meta");
 }
 
-export function startScan(dealIds) {
+export function startScan(dealIds = null) {
   return request("/scans", {
     method: "POST",
-    body: JSON.stringify({ deal_ids: dealIds }),
+    body: JSON.stringify({ deal_ids: dealIds && dealIds.length > 0 ? dealIds : null }),
   });
 }
 
@@ -27,10 +33,59 @@ export function getScan(scanId) {
   return request(`/scans/${scanId}`);
 }
 
-export function submitDecision(draftId, action, editedText = null) {
+export function getCases(params = {}) {
+  const qs = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== "") qs.set(k, String(v));
+  });
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return request(`/cases${suffix}`);
+}
+
+export function getCase(caseId) {
+  return request(`/cases/${caseId}`);
+}
+
+export function createCaseDraft(caseId, audience = "buyer") {
+  return request(`/cases/${caseId}/drafts`, {
+    method: "POST",
+    body: JSON.stringify({ audience }),
+  });
+}
+
+export function assistCaseMessage(caseId, audience, currentText, instruction) {
+  return request(`/cases/${caseId}/assist`, {
+    method: "POST",
+    body: JSON.stringify({
+      audience,
+      current_text: currentText,
+      instruction,
+    }),
+  });
+}
+
+export function submitDecision(draftId, action, editedText = null, overrideReason = null) {
   return request(`/drafts/${draftId}/decision`, {
     method: "POST",
-    body: JSON.stringify({ action, edited_text: editedText }),
+    body: JSON.stringify({
+      action,
+      edited_text: editedText,
+      override_reason: overrideReason,
+    }),
+  });
+}
+
+export function sendCaseMessage(caseId, draftId = null) {
+  return request(`/cases/${caseId}/send`, {
+    method: "POST",
+    body: JSON.stringify({ draft_id: draftId }),
+  });
+}
+
+export function patchCase(caseId, payload) {
+  return request(`/cases/${caseId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
   });
 }
 
@@ -44,14 +99,6 @@ export function verifyDraftPreview(rawJson, summary, nextAction, clientNote) {
       client_note: clientNote,
     }),
   });
-}
-
-export function listScans() {
-  return request("/scans");
-}
-
-export function listDecisions() {
-  return request("/decisions");
 }
 
 export function runSpeedBenchmark() {

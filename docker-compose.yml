@@ -23,6 +23,7 @@ services:
       DEALS_PATH: /app/data/deals.json
       MCP_HOST: 0.0.0.0
       MCP_PORT: 8001
+      REFERENCE_TODAY: ${REFERENCE_TODAY:-2026-12-26}
       MOCK_DELAY_MS: ${MOCK_DELAY_MS:-0}
       MOCK_FAIL_DEAL_IDS: ${MOCK_FAIL_DEAL_IDS:-}
     ports:
@@ -41,6 +42,8 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@postgres:5432/deal_triage}
       MCP_SERVER_URL: ${MCP_SERVER_URL:-http://mock_server:8001/mcp}
       DEALS_PATH: /app/data/deals.json
+      REFERENCE_TODAY: ${REFERENCE_TODAY:-2026-12-26}
+      DEMO_MODE: ${DEMO_MODE:-true}
       MAX_PARALLEL_CALLS: ${MAX_PARALLEL_CALLS:-10}
       MCP_TIMEOUT_SECONDS: ${MCP_TIMEOUT_SECONDS:-10.0}
       MCP_MAX_RETRIES: ${MCP_MAX_RETRIES:-2}

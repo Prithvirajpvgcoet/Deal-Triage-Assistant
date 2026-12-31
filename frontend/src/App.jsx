@@ -1,121 +1,224 @@
 import React, { useEffect, useState } from "react";
 import {
-  fetchSampleDeals,
+  createCaseDraft,
+  getCase,
+  getCases,
+  getMeta,
   getScan,
-  listDecisions,
-  listScans,
+  patchCase,
   runSpeedBenchmark,
+  sendCaseMessage,
   startScan,
   submitDecision,
+  verifyDraftPreview,
 } from "./api";
-import DealTable from "./components/DealTable";
-import DraftReview from "./components/DraftReview";
+import AppHeader from "./components/AppHeader";
+import SummaryLine from "./components/SummaryLine";
+import PriorityList from "./components/PriorityList";
+import CasePanel from "./components/CasePanel";
 
 export default function App() {
-  const [dealInput, setDealInput] = useState("");
-  const [scanId, setScanId] = useState(null);
-  const [scan, setScan] = useState(null);
-  const [selectedDealId, setSelectedDealId] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [decisionBusy, setDecisionBusy] = useState(false);
+  const [meta, setMeta] = useState({
+    reference_today: "2026-12-26",
+    demo_mode: true,
+  });
+  const [activeNav, setActiveNav] = useState("today");
+  const [listTab, setListTab] = useState("priority");
+
+  // Cases & selected case
+  const [caseSummary, setCaseSummary] = useState({
+    urgent_ending_soon_count: 0,
+    flagged_count: 0,
+    total_value_at_risk: 0,
+    cases: [],
+  });
+  const [selectedCaseId, setSelectedCaseId] = useState(null);
+  const [caseDetail, setCaseDetail] = useState(null);
+  const [loadingCases, setLoadingCases] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [scanHistory, setScanHistory] = useState([]);
-  const [decisionsLog, setDecisionsLog] = useState([]);
-  const [showAuditLog, setShowAuditLog] = useState(false);
-  const [benchBusy, setBenchBusy] = useState(false);
+
+  // All deals filters
+  const [search, setSearch] = useState("");
+  const [causeFilter, setCauseFilter] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [buyerFilter, setBuyerFilter] = useState("");
+  const [dspFilter, setDspFilter] = useState("");
+
+  // Scan modal dialog
+  const [showScanDialog, setShowScanDialog] = useState(false);
+  const [scanCsvInput, setScanCsvInput] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const [scanErrors, setScanErrors] = useState([]);
+
+  // Demo tools
   const [benchResult, setBenchResult] = useState(null);
+  const [checkerTestResult, setCheckerTestResult] = useState(null);
+  const [toastMsg, setToastMsg] = useState("");
 
-  const refreshMeta = () => {
-    listScans().then(setScanHistory).catch(() => {});
-    listDecisions().then(setDecisionsLog).catch(() => {});
+  const showToast = (msg) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg((prev) => (prev === msg ? "" : prev)), 3500);
   };
 
-  useEffect(() => {
-    fetchSampleDeals()
-      .then((res) => {
-        if (res.deal_ids && res.deal_ids.length > 0) {
-          setDealInput(res.deal_ids.join(", "));
-        }
-      })
-      .catch(() => {
-        setDealInput("DEAL001, DEAL002, DEAL003, DEAL101, DEAL999");
+  const loadCases = async (overrideParams = {}, { silent = false } = {}) => {
+    if (!silent && caseSummary.cases.length === 0) {
+      setLoadingCases(true);
+    }
+    try {
+      const tabParam =
+        activeNav === "today"
+          ? listTab
+          : activeNav === "follow_ups"
+          ? "waiting"
+          : activeNav === "resolved"
+          ? "resolved"
+          : "all";
+
+      const data = await getCases({
+        tab: tabParam,
+        cause: activeNav === "all_deals" ? causeFilter : "",
+        deal_type: activeNav === "all_deals" ? typeFilter : "",
+        buyer: activeNav === "all_deals" ? buyerFilter : "",
+        dsp: activeNav === "all_deals" ? dspFilter : "",
+        search: activeNav === "all_deals" ? search : "",
+        ...overrideParams,
       });
-    refreshMeta();
-  }, []);
+      setCaseSummary(data);
 
-  useEffect(() => {
-    if (!scanId) return;
-    let cancelled = false;
-
-    const poll = async () => {
-      try {
-        const data = await getScan(scanId);
-        if (cancelled) return;
-        setScan(data);
-        if (!selectedDealId && data.ranked_deals?.length > 0) {
-          setSelectedDealId(data.ranked_deals[0].deal_id);
+      if (data.cases.length > 0) {
+        const stillPresent = data.cases.some((c) => c.id === selectedCaseId);
+        if (!stillPresent) {
+          setSelectedCaseId(data.cases[0].id);
+        } else if (selectedCaseId) {
+          const updatedDetail = await getCase(selectedCaseId);
+          setCaseDetail(updatedDetail);
         }
-        if (data.status === "running") {
-          setTimeout(poll, 750);
-        } else {
-          setLoading(false);
-          refreshMeta();
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setErrorMsg(err.message);
-          setLoading(false);
-        }
+      } else {
+        setSelectedCaseId(null);
+        setCaseDetail(null);
       }
-    };
-
-    poll();
-    return () => {
-      cancelled = true;
-    };
-  }, [scanId]);
-
-  const handleStartScan = async (e) => {
-    e.preventDefault();
-    setErrorMsg("");
-    const ids = dealInput
-      .split(/[\s,]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (ids.length === 0) {
-      setErrorMsg("Enter at least one deal ID.");
-      return;
-    }
-
-    setLoading(true);
-    setScan(null);
-    setSelectedDealId(null);
-    try {
-      const res = await startScan(ids);
-      setScanId(res.scan_id);
-    } catch (err) {
-      setErrorMsg(err.message);
-      setLoading(false);
-    }
-  };
-
-  const handleDecision = async (draftId, action, editedText) => {
-    setDecisionBusy(true);
-    setErrorMsg("");
-    try {
-      await submitDecision(draftId, action, editedText);
-      const updated = await getScan(scanId);
-      setScan(updated);
-      refreshMeta();
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
-      setDecisionBusy(false);
+      setLoadingCases(false);
     }
   };
 
-  const handleSpeedBenchmark = async () => {
-    setBenchBusy(true);
+  useEffect(() => {
+    getMeta().then(setMeta).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (activeNav !== "demo") {
+      loadCases();
+    }
+  }, [activeNav, listTab, causeFilter, typeFilter, buyerFilter, dspFilter]);
+
+  useEffect(() => {
+    if (!selectedCaseId) {
+      setCaseDetail(null);
+      return;
+    }
+    getCase(selectedCaseId)
+      .then(setCaseDetail)
+      .catch((err) => setErrorMsg(err.message));
+  }, [selectedCaseId]);
+
+  const refreshSelectedAndList = async () => {
+    await loadCases({}, { silent: true });
+  };
+
+  const handleRunScan = async (allDeals = false) => {
+    setErrorMsg("");
+    setScanErrors([]);
+    setScanning(true);
+    setShowScanDialog(false);
+
+    const ids = allDeals
+      ? null
+      : scanCsvInput
+          .split(/[\s,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+    try {
+      const res = await startScan(ids);
+      const poll = async () => {
+        const statusData = await getScan(res.scan_id);
+        if (statusData.status === "running") {
+          setTimeout(poll, 600);
+        } else {
+          setScanning(false);
+          setScanErrors(statusData.errors || []);
+          await loadCases();
+        }
+      };
+      poll();
+    } catch (err) {
+      setErrorMsg(err.message);
+      setScanning(false);
+    }
+  };
+
+  const handleGenerateDraft = async (caseId, audience) => {
+    setBusy(true);
+    setErrorMsg("");
+    try {
+      await createCaseDraft(caseId, audience);
+      await refreshSelectedAndList();
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDecision = async (draftId, action, editedText, overrideReason) => {
+    setBusy(true);
+    setErrorMsg("");
+    const currentDealId = caseDetail?.deal_id;
+    try {
+      await submitDecision(draftId, action, editedText, overrideReason);
+      await refreshSelectedAndList();
+      if (action === "approve" && currentDealId) {
+        showToast(`${currentDealId} approved and moved to Resolved.`);
+      }
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSendSimulated = async (caseId, draftId) => {
+    setBusy(true);
+    setErrorMsg("");
+    try {
+      await sendCaseMessage(caseId, draftId);
+      await refreshSelectedAndList();
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePatchCase = async (caseId, payload) => {
+    setBusy(true);
+    setErrorMsg("");
+    try {
+      await patchCase(caseId, payload);
+      await refreshSelectedAndList();
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSpeedTest = async () => {
+    setBusy(true);
     setErrorMsg("");
     try {
       const res = await runSpeedBenchmark();
@@ -123,257 +226,357 @@ export default function App() {
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
-      setBenchBusy(false);
+      setBusy(false);
     }
   };
 
-  const handleExportApproved = () => {
-    if (!scan) return;
-    const approved = (scan.ranked_deals || []).filter(
-      (d) => d.decision && (d.decision.action === "approve" || d.decision.action === "edit")
-    );
-    const lines = [
-      `# Approved Deal Triage Notes (Scan ${scan.id.slice(0, 8)})`,
-      "",
-      ...approved.map((d) => {
-        const note = d.decision.edited_text || d.draft?.client_note || "";
-        return `## ${d.deal_id} (Score: ${d.score.toFixed(2)}, Action: ${d.decision.action})\n\n${note}\n`;
-      }),
-    ];
-    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `approved-deal-notes-${scan.id.slice(0, 8)}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleCheckerTest = async () => {
+    if (!caseDetail?.diagnosis) return;
+    setBusy(true);
+    setErrorMsg("");
+    try {
+      const res = await verifyDraftPreview(
+        caseDetail.diagnosis,
+        `Deal ${caseDetail.deal_id} delivered 999,999 impressions at 88.50 CPM.`,
+        "Check floor.",
+        "Invented figures test."
+      );
+      setCheckerTestResult(res);
+    } catch (err) {
+      setErrorMsg(err.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const selectedDeal = scan?.ranked_deals?.find((d) => d.deal_id === selectedDealId) || null;
-
-  const kpis = React.useMemo(() => {
-    if (!scan) return null;
-    const deals = scan.ranked_deals || [];
-    const errorsCount = scan.errors?.length || 0;
-    const unhealthyCount = deals.filter(
-      (d) => (d.raw_json?.root_causes || []).length > 0
-    ).length;
-    const totalRevAtRisk = deals.reduce(
-      (sum, d) => sum + Number(d.raw_json?.revenue_at_risk || 0),
-      0
-    );
-    const drafts = deals.filter((d) => d.draft);
-    const passedDrafts = drafts.filter((d) => d.draft.passed).length;
-    const reviewedCount = drafts.filter((d) => d.decision).length;
-
-    return {
-      totalScanned: deals.length + errorsCount,
-      unhealthyCount,
-      totalRevAtRisk,
-      passedDrafts,
-      totalDrafts: drafts.length,
-      reviewedCount,
-    };
-  }, [scan]);
+  const uniqueBuyers = [...new Set(caseSummary.cases.map((c) => c.buyer))].sort();
+  const uniqueDsps = [...new Set(caseSummary.cases.map((c) => c.dsp))].sort();
 
   return (
-    <div className="container">
-      <header className="header">
-        <div>
-          <h1>Deal Triage Assistant</h1>
-          <p className="subtitle">
-            Batch scan synthetic PubMatic deals, rank by urgency, verify figures, and approve actions.
-          </p>
-        </div>
-        {scan && (
-          <div className="scan-status">
-            Scan <span className="mono">{scan.id.slice(0, 8)}</span>:{" "}
-            <span className={`badge badge-${scan.status === "completed" ? "ok" : "warn"}`}>
-              {scan.status}
-            </span>
+    <div className="app-shell">
+      <AppHeader
+        activeNav={activeNav}
+        onSelectNav={setActiveNav}
+        referenceToday={meta.reference_today}
+        demoMode={meta.demo_mode}
+        onOpenScanDialog={() => setShowScanDialog(true)}
+        scanning={scanning}
+      />
+
+      <main className="main-container">
+        {errorMsg && (
+          <div className="banner-error" role="alert">
+            <span>{errorMsg}</span>
+            <button type="button" onClick={() => setErrorMsg("")}>
+              ×
+            </button>
           </div>
         )}
-      </header>
 
-      <form className="scan-bar" onSubmit={handleStartScan}>
-        <input
-          type="text"
-          value={dealInput}
-          onChange={(e) => setDealInput(e.target.value)}
-          placeholder="Comma-separated deal IDs (e.g. DEAL001, DEAL002, DEAL999)"
-        />
-        <button className="btn btn-primary" type="submit" disabled={loading}>
-          {loading ? "Scanning..." : "Start Scan"}
-        </button>
-      </form>
-
-      <div className="toolbar-row">
-        <div className="toolbar-group">
-          <label className="muted" htmlFor="scan-history-select">
-            Scan History:
-          </label>
-          <select
-            id="scan-history-select"
-            className="history-select"
-            value={scanId || ""}
-            onChange={(e) => {
-              if (e.target.value) {
-                setSelectedDealId(null);
-                setScanId(e.target.value);
-              }
-            }}
-          >
-            <option value="">-- Select past scan --</option>
-            {scanHistory.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.id.slice(0, 8)} · {s.status} · {s.diagnosed_count} deals ({new Date(s.started_at).toLocaleTimeString()})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="toolbar-group">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={benchBusy}
-            onClick={handleSpeedBenchmark}
-          >
-            {benchBusy ? "Benchmarking 20 deals..." : "Run Speed Demo (1 vs 10 parallel)"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              refreshMeta();
-              setShowAuditLog((v) => !v);
-            }}
-          >
-            {showAuditLog ? "Hide Audit Log" : `Audit Log (${decisionsLog.length})`}
-          </button>
-          <button
-            type="button"
-            className="btn btn-approve btn-sm"
-            disabled={
-              !scan ||
-              !(scan.ranked_deals || []).some(
-                (d) => d.decision && (d.decision.action === "approve" || d.decision.action === "edit")
-              )
-            }
-            onClick={handleExportApproved}
-          >
-            Export Approved Notes (MD)
-          </button>
-        </div>
-      </div>
-
-      {benchResult && (
-        <div className="alert alert-ok">
-          Parallelism Benchmark ({benchResult.deal_count} deals, {benchResult.delay_ms}ms mock delay):{" "}
-          <strong>1-parallel = {benchResult.sequential_seconds}s</strong> →{" "}
-          <strong>10-parallel = {benchResult.parallel_seconds}s</strong> (
-          <strong>{benchResult.speedup}x faster</strong>)
-        </div>
-      )}
-
-      {showAuditLog && (
-        <div className="panel" style={{ marginBottom: "20px" }}>
-          <div className="panel-header">
-            <h2>Persistent Decisions Audit Log</h2>
-            <span className="muted">{decisionsLog.length} recorded</span>
+        {toastMsg && (
+          <div className="banner-toast" role="status">
+            <span>✓ {toastMsg}</span>
           </div>
-          {decisionsLog.length === 0 ? (
-            <p className="muted">No decisions recorded yet.</p>
-          ) : (
-            <div className="table-wrap" style={{ maxHeight: "240px" }}>
-              <table className="deal-table">
+        )}
+
+        {scanErrors.length > 0 && (
+          <div className="banner-warn">
+            {scanErrors.length} deal(s) failed during scan:{" "}
+            {scanErrors.map((e) => `${e.deal_id} (${e.error})`).join(", ")}
+          </div>
+        )}
+
+        {activeNav === "today" && (
+          <>
+            <SummaryLine
+              urgentCount={caseSummary.urgent_ending_soon_count}
+              flaggedCount={caseSummary.flagged_count}
+              totalValueAtRisk={caseSummary.total_value_at_risk}
+            />
+            <div className="two-col-grid">
+              <PriorityList
+                cases={caseSummary.cases}
+                activeTab={listTab}
+                onTabChange={setListTab}
+                selectedCaseId={selectedCaseId}
+                onSelectCase={setSelectedCaseId}
+                loading={loadingCases}
+              />
+              <CasePanel
+                caseDetail={caseDetail}
+                onGenerateDraft={handleGenerateDraft}
+                onDecision={handleDecision}
+                onSendSimulated={handleSendSimulated}
+                onPatchCase={handlePatchCase}
+                busy={busy}
+              />
+            </div>
+          </>
+        )}
+
+        {activeNav === "all_deals" && (
+          <>
+            <div className="filters-bar card">
+              <input
+                type="text"
+                placeholder="Search deal ID, name, buyer, DSP..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && loadCases()}
+              />
+              <select value={causeFilter} onChange={(e) => setCauseFilter(e.target.value)}>
+                <option value="">All causes</option>
+                <option value="blocked_creative">Creative is blocked</option>
+                <option value="high_floor">Floor above average bid</option>
+                <option value="low_bid_rate">Buyer is rarely bidding</option>
+                <option value="narrow_targeting">Targeting is too narrow</option>
+                <option value="pacing_behind">Behind pace</option>
+              </select>
+              <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+                <option value="">All types</option>
+                <option value="PG">PG</option>
+                <option value="PMP">PMP</option>
+              </select>
+              <select value={buyerFilter} onChange={(e) => setBuyerFilter(e.target.value)}>
+                <option value="">All buyers</option>
+                {uniqueBuyers.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+              <select value={dspFilter} onChange={(e) => setDspFilter(e.target.value)}>
+                <option value="">All DSPs</option>
+                {uniqueDsps.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="btn-outline" onClick={() => loadCases()}>
+                Apply
+              </button>
+            </div>
+            <div className="two-col-grid">
+              <PriorityList
+                cases={caseSummary.cases}
+                activeTab="all"
+                onTabChange={() => {}}
+                selectedCaseId={selectedCaseId}
+                onSelectCase={setSelectedCaseId}
+                loading={loadingCases}
+              />
+              <CasePanel
+                caseDetail={caseDetail}
+                onGenerateDraft={handleGenerateDraft}
+                onDecision={handleDecision}
+                onSendSimulated={handleSendSimulated}
+                onPatchCase={handlePatchCase}
+                busy={busy}
+              />
+            </div>
+          </>
+        )}
+
+        {activeNav === "follow_ups" && (
+          <div className="card table-card">
+            <h2>Follow-ups (Waiting on buyer / fix applied)</h2>
+            {caseSummary.cases.length === 0 ? (
+              <p className="muted-dark">No cases currently waiting on buyer.</p>
+            ) : (
+              <table className="simple-table">
                 <thead>
                   <tr>
                     <th>Deal ID</th>
+                    <th>Status</th>
+                    <th>Cause</th>
+                    <th>Days Waiting</th>
+                    <th>Days Left</th>
                     <th>Action</th>
-                    <th>Final Note</th>
-                    <th>Decided At</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {decisionsLog.map((d) => (
-                    <tr key={d.id}>
-                      <td className="mono">{d.deal_id}</td>
+                  {caseSummary.cases.map((c) => (
+                    <tr key={c.id}>
                       <td>
-                        <span className={`badge badge-dec-${d.action}`}>{d.action}</span>
+                        <button
+                          type="button"
+                          className="btn-link"
+                          onClick={() => {
+                            setSelectedCaseId(c.id);
+                            setActiveNav("today");
+                          }}
+                        >
+                          {c.deal_id}
+                        </button>
                       </td>
-                      <td>{d.edited_text || d.client_note}</td>
-                      <td className="muted">{new Date(d.decided_at).toLocaleString()}</td>
+                      <td>
+                        <span className="status-chip">{c.status}</span>
+                      </td>
+                      <td>{c.primary_cause_label}</td>
+                      <td>{c.days_waiting}d</td>
+                      <td>{c.days_left}d</td>
+                      <td>
+                        {c.status === "Waiting" && (
+                          <button
+                            type="button"
+                            className="btn-outline"
+                            disabled={busy}
+                            onClick={() =>
+                              handlePatchCase(c.id, {
+                                status: "Fix applied",
+                                note: "Fix recorded from Follow-ups.",
+                              })
+                            }
+                          >
+                            Mark fix applied
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            )}
+          </div>
+        )}
+
+        {activeNav === "resolved" && (
+          <div className="card table-card">
+            <h2>Resolved (Approved, Recovered & Dismissed deals)</h2>
+            {caseSummary.cases.length === 0 ? (
+              <p className="muted-dark">No approved, recovered, or dismissed deals yet.</p>
+            ) : (
+              <table className="simple-table">
+                <thead>
+                  <tr>
+                    <th>Deal ID</th>
+                    <th>Type</th>
+                    <th>Buyer</th>
+                    <th>Status</th>
+                    <th>Delivered</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {caseSummary.cases.map((c) => (
+                    <tr key={c.id}>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn-link"
+                          onClick={() => {
+                            setSelectedCaseId(c.id);
+                            setActiveNav("all_deals");
+                          }}
+                        >
+                          {c.deal_id}
+                        </button>
+                      </td>
+                      <td>{c.deal_type}</td>
+                      <td>{c.buyer}</td>
+                      <td>
+                        <span className="status-chip">{c.status}</span>
+                      </td>
+                      <td>{c.delivered_pct}%</td>
+                      <td>
+                        {c.status === "Approved" && (
+                          <button
+                            type="button"
+                            className="btn-send-sim"
+                            disabled={busy}
+                            onClick={() => handleSendSimulated(c.id, null)}
+                          >
+                            Send (simulated)
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+
+        {activeNav === "demo" && meta.demo_mode && (
+          <div className="card table-card">
+            <h2>Demo tools</h2>
+            <div className="demo-actions">
+              <button
+                type="button"
+                className="btn-primary-blue"
+                disabled={busy}
+                onClick={handleSpeedTest}
+              >
+                Run speed test (1 vs 10 parallel)
+              </button>
+              <button
+                type="button"
+                className="btn-outline"
+                disabled={busy || !caseDetail?.diagnosis}
+                onClick={handleCheckerTest}
+              >
+                Test number checker (inject hallucination)
+              </button>
             </div>
-          )}
+            {benchResult && (
+              <div className="demo-result">
+                Speed benchmark ({benchResult.deal_count} deals, {benchResult.delay_ms}ms delay):
+                1-parallel = <strong>{benchResult.sequential_seconds}s</strong> → 10-parallel ={" "}
+                <strong>{benchResult.parallel_seconds}s</strong> ({benchResult.speedup}x faster)
+              </div>
+            )}
+            {checkerTestResult && (
+              <div className="demo-result">
+                Checker test: passed={String(checkerTestResult.passed)}, unmatched=
+                {checkerTestResult.unmatched_numbers.join(", ")}
+              </div>
+            )}
+            {caseDetail?.diagnosis && (
+              <details className="history-details" open>
+                <summary>Selected case raw JSON ({caseDetail.deal_id})</summary>
+                <pre className="raw-json-pre">
+                  {JSON.stringify(caseDetail.diagnosis, null, 2)}
+                </pre>
+              </details>
+            )}
+          </div>
+        )}
+      </main>
+
+      {showScanDialog && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Scan deals">
+          <div className="modal-card">
+            <h2>Scan deals</h2>
+            <p className="muted-dark">
+              Scan all synthetic deals, or paste comma/newline-separated deal IDs below.
+            </p>
+            <textarea
+              rows={4}
+              value={scanCsvInput}
+              onChange={(e) => setScanCsvInput(e.target.value)}
+              placeholder="Leave blank to scan all 103 deals, or enter e.g. DEAL101, DEAL058, DEAL999"
+            />
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn-primary-blue"
+                onClick={() => handleRunScan(false)}
+              >
+                {scanCsvInput.trim() ? "Scan entered IDs" : "Scan all deals"}
+              </button>
+              <button
+                type="button"
+                className="btn-outline"
+                onClick={() => setShowScanDialog(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
         </div>
       )}
-
-      {errorMsg && <div className="alert alert-fail">{errorMsg}</div>}
-
-      {kpis && (
-        <section className="kpi-grid" aria-label="Triage summary metrics">
-          <div className="kpi-card">
-            <span className="kpi-label">Deals Scanned</span>
-            <strong className="kpi-value mono">{kpis.totalScanned}</strong>
-          </div>
-          <div className="kpi-card">
-            <span className="kpi-label">Unhealthy Deals</span>
-            <strong className="kpi-value mono kpi-warn">{kpis.unhealthyCount}</strong>
-          </div>
-          <div className="kpi-card">
-            <span className="kpi-label">Revenue at Risk</span>
-            <strong className="kpi-value mono">
-              ${kpis.totalRevAtRisk.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </strong>
-          </div>
-          <div className="kpi-card">
-            <span className="kpi-label">Number Check</span>
-            <strong className="kpi-value mono kpi-ok">
-              {kpis.passedDrafts} / {kpis.totalDrafts} passed
-            </strong>
-          </div>
-          <div className="kpi-card">
-            <span className="kpi-label">Human Reviewed</span>
-            <strong className="kpi-value mono">
-              {kpis.reviewedCount} / {kpis.totalDrafts}
-            </strong>
-          </div>
-        </section>
-      )}
-
-      <div className="grid">
-        <div className="panel">
-          <div className="panel-header">
-            <h2>Ranked Deals</h2>
-            {scan && <span className="muted">{scan.ranked_deals.length} diagnosed</span>}
-          </div>
-          <DealTable
-            rankedDeals={scan?.ranked_deals || []}
-            selectedDealId={selectedDealId}
-            onSelectDeal={setSelectedDealId}
-          />
-
-          {scan?.errors && scan.errors.length > 0 && (
-            <div className="errors-box">
-              <h3>Scan Errors ({scan.errors.length})</h3>
-              <ul>
-                {scan.errors.map((err) => (
-                  <li key={err.deal_id}>
-                    <span className="mono">{err.deal_id}</span>: {err.error}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-
-        <DraftReview deal={selectedDeal} onDecision={handleDecision} busy={decisionBusy} />
-      </div>
     </div>
   );
 }

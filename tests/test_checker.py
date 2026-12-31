@@ -1,7 +1,8 @@
-"""Tests for the regex-based numeric checker."""
+"""Tests for M4 template validation and regex-based numeric checker."""
 
 from app.core.schemas import DealInfo, Diagnosis, Draft, PerformanceSummary
 from app.services import checker
+from app.services.templates import validate_model_template
 
 
 def _sample_diagnosis() -> Diagnosis:
@@ -56,3 +57,10 @@ def test_checker_rejects_invented_numbers():
     assert "999,999" in unmatched
     assert "12.34" in unmatched
     assert "42%" in unmatched
+
+
+def test_template_validator_rejects_typed_digits_and_unknown_placeholders():
+    allowed = {"deal_id", "delivered", "target"}
+    assert validate_model_template("{deal_id} delivered {delivered} of {target}.", allowed) == []
+    errs = validate_model_template("{deal_id} delivered 500 of {unknown_key}.", allowed)
+    assert len(errs) == 2

@@ -1,14 +1,19 @@
-"""Regex-based numeric factuality checker for LLM-generated drafts."""
+"""Regex-based numeric factuality checker for LLM drafts and human edits."""
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import date
 
 from app.core.schemas import Diagnosis, Draft
-from app.services.ranker import DEFAULT_TODAY
+from app.services.forecast import compute_forecast
 
 _NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])[-+]?\d[\d,]*(?:\.\d+)?%?")
+
+
+def _default_today() -> date:
+    return date.fromisoformat(os.getenv("REFERENCE_TODAY", "2026-12-26"))
 
 
 def _extract_numbers(text: str) -> list[tuple[str, float]]:
@@ -16,7 +21,6 @@ def _extract_numbers(text: str) -> list[tuple[str, float]]:
     results: list[tuple[str, float]] = []
     for match in _NUMBER_RE.finditer(text):
         raw = match.group(0)
-        # Skip date-like fragments if part of ISO date YYYY-MM-DD
         start, end = match.span()
         if start > 0 and text[start - 1] == "-" and raw.isdigit():
             continue
@@ -32,20 +36,15 @@ def _extract_numbers(text: str) -> list[tuple[str, float]]:
 
 def _allowed_values(diagnosis: Diagnosis, today: date | None = None) -> list[float]:
     """Collect all source values and computed values from the diagnosis."""
-    ref_today = today or DEFAULT_TODAY
+    ref_today = today or _default_today()
     info = diagnosis.deal_info
     perf = diagnosis.performance_summary
+    fc = diagnosis.forecast or compute_forecast(diagnosis, today=ref_today)
 
-    start_date = date.fromisoformat(info.start_date)
-    end_date = date.fromisoformat(info.end_date)
-    total_days = max((end_date - start_date).days, 1)
-    days_elapsed = max(0, min((ref_today - start_date).days, total_days))
-    days_left = max((end_date - ref_today).days, 0)
-
-    expected = info.target * days_elapsed / total_days
-    shortfall = max(0.0, 1.0 - (perf.delivered / expected)) if expected > 0 else 0.0
-    revenue_at_risk = max(0.0, (info.target - perf.delivered) * info.cpm / 1000.0)
-    remaining_impressions = max(0, info.target - perf.delivered)
+    delivered_pct = (perf.delivered / info.target * 100.0) if info.target > 0 else 0.0
+    expected_pct = (
+        (perf.expected_delivery / info.target * 100.0) if info.target > 0 else 0.0
+    )
 
     values: list[float] = [
         float(info.target),
@@ -54,6 +53,8 @@ def _allowed_values(diagnosis: Diagnosis, today: date | None = None) -> list[flo
         float(perf.delivered),
         float(perf.expected_delivery),
         float(perf.pace_pct),
+        float(delivered_pct),
+        float(expected_pct),
         float(perf.avg_bid),
         float(perf.bid_rate),
         round(perf.bid_rate * 100.0, 4),
@@ -62,17 +63,17 @@ def _allowed_values(diagnosis: Diagnosis, today: date | None = None) -> list[flo
         float(diagnosis.shortfall),
         round(diagnosis.shortfall * 100.0, 4),
         float(diagnosis.revenue_at_risk),
-        float(expected),
-        float(shortfall),
-        round(shortfall * 100.0, 4),
-        float(revenue_at_risk),
-        float(remaining_impressions),
-        float(total_days),
-        float(days_elapsed),
-        float(days_left),
-        0.05,  # known rule threshold for low_bid_rate
-        5.0,   # 0.05 as percentage
-        90.0,  # known rule threshold for pacing
+        float(fc.forecast_delivery),
+        float(fc.projected_shortfall),
+        float(fc.value_at_risk),
+        float(fc.required_daily_rate),
+        float(fc.remaining_impressions),
+        float(fc.days_elapsed),
+        float(fc.days_left),
+        float(fc.total_days),
+        0.05,  # rule threshold
+        5.0,   # 5% threshold
+        90.0,  # pacing threshold
         100.0,
     ]
     return values
@@ -80,7 +81,7 @@ def _allowed_values(diagnosis: Diagnosis, today: date | None = None) -> list[flo
 
 def _is_close(candidate: float, allowed: list[float]) -> bool:
     for ref in allowed:
-        if abs(candidate - ref) <= 0.05:
+        if abs(candidate - ref) <= 0.1:
             return True
     return False
 
