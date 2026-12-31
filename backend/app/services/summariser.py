@@ -83,9 +83,10 @@ class Summariser:
                 {"role": "user", "content": diagnosis.model_dump_json()},
             ],
         }
+        base = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.post(
-                f"{self.base_url}/v1/chat/completions", headers=headers, json=payload
+                f"{base}/v1/chat/completions", headers=headers, json=payload
             )
             resp.raise_for_status()
             content = resp.json()["choices"][0]["message"]["content"]

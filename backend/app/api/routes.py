@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 
 from app.core.schemas import (
     DecisionCreate,
@@ -171,4 +174,131 @@ async def decide_draft(
         action=decision.action,  # type: ignore[arg-type]
         edited_text=decision.edited_text,
         decided_at=decision.decided_at,
+    )
+
+
+class VerifyPreviewRequest(BaseModel):
+    raw_json: dict[str, Any]
+    summary: str
+    next_action: str
+    client_note: str
+
+
+class VerifyPreviewResponse(BaseModel):
+    passed: bool
+    unmatched_numbers: list[str]
+
+
+@router.post("/drafts/verify-preview", response_model=VerifyPreviewResponse)
+async def verify_preview(payload: VerifyPreviewRequest) -> VerifyPreviewResponse:
+    """Run the deterministic number checker on arbitrary draft text against a diagnosis."""
+    diag = Diagnosis.model_validate(payload.raw_json)
+    draft = Draft(
+        deal_id=diag.deal_id,
+        summary=payload.summary,
+        next_action=payload.next_action,
+        client_note=payload.client_note,
+    )
+    unmatched = checker.find_unmatched_numbers(draft, diag)
+    return VerifyPreviewResponse(passed=len(unmatched) == 0, unmatched_numbers=unmatched)
+
+
+class ScanSummaryOut(BaseModel):
+    id: str
+    started_at: datetime
+    status: str
+    diagnosed_count: int
+    error_count: int
+
+
+class AuditDecisionOut(BaseModel):
+    id: str
+    draft_id: str
+    deal_id: str
+    action: str
+    edited_text: str | None = None
+    client_note: str
+    decided_at: datetime
+
+
+class SpeedBenchmarkResponse(BaseModel):
+    deal_count: int
+    delay_ms: int
+    sequential_seconds: float
+    parallel_seconds: float
+    speedup: float
+
+
+@router.get("/scans", response_model=list[ScanSummaryOut])
+async def list_scans(request: Request) -> list[ScanSummaryOut]:
+    """List recent triage scans."""
+    repo = request.app.state.repository
+    scans = await repo.list_scans(limit=20)
+    return [
+        ScanSummaryOut(
+            id=s.id,
+            started_at=s.started_at,
+            status=s.status,
+            diagnosed_count=sum(1 for d in s.diagnoses if d.error is None),
+            error_count=sum(1 for d in s.diagnoses if d.error is not None),
+        )
+        for s in scans
+    ]
+
+
+@router.get("/decisions", response_model=list[AuditDecisionOut])
+async def list_decisions(request: Request) -> list[AuditDecisionOut]:
+    """Return persistent human review decisions for the audit log."""
+    repo = request.app.state.repository
+    decisions = await repo.list_decisions(limit=50)
+    out: list[AuditDecisionOut] = []
+    for dec in decisions:
+        deal_id = (
+            dec.draft.diagnosis.deal_id
+            if dec.draft and dec.draft.diagnosis
+            else "unknown"
+        )
+        client_note = dec.draft.client_note if dec.draft else ""
+        out.append(
+            AuditDecisionOut(
+                id=dec.id,
+                draft_id=dec.draft_id,
+                deal_id=deal_id,
+                action=dec.action,
+                edited_text=dec.edited_text,
+                client_note=client_note,
+                decided_at=dec.decided_at,
+            )
+        )
+    return out
+
+
+@router.post("/benchmark/speed", response_model=SpeedBenchmarkResponse)
+async def run_speed_benchmark(request: Request) -> SpeedBenchmarkResponse:
+    """Compare 1-parallel vs 10-parallel MCP calls on 20 deals with 200ms mock delay."""
+    mcp_client = request.app.state.orchestrator.mcp_client
+    deal_ids = [f"DEAL{i:03d}" for i in range(1, 21)]
+    delay_ms = 200
+
+    async def _run_batch(max_parallel: int) -> float:
+        sem = asyncio.Semaphore(max_parallel)
+
+        async def _call(did: str) -> None:
+            async with sem:
+                await mcp_client.diagnose(did, delay_ms=delay_ms)
+
+        t0 = time.perf_counter()
+        await asyncio.gather(*[_call(d) for d in deal_ids])
+        return time.perf_counter() - t0
+
+    seq_s = await _run_batch(1)
+    par_s = await _run_batch(10)
+    speedup = seq_s / max(par_s, 1e-6)
+
+    return SpeedBenchmarkResponse(
+        deal_count=len(deal_ids),
+        delay_ms=delay_ms,
+        sequential_seconds=round(seq_s, 2),
+        parallel_seconds=round(par_s, 2),
+        speedup=round(speedup, 2),
     )

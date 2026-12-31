@@ -135,3 +135,25 @@ class Repository:
                 )
             )
             return (await session.execute(stmt)).scalar_one_or_none()
+
+    async def list_scans(self, limit: int = 20) -> list[ScanModel]:
+        async with self.session_factory() as session:
+            stmt = (
+                select(ScanModel)
+                .order_by(ScanModel.started_at.desc())
+                .limit(limit)
+                .options(selectinload(ScanModel.diagnoses))
+            )
+            return list((await session.execute(stmt)).scalars().all())
+
+    async def list_decisions(self, limit: int = 50) -> list[DecisionModel]:
+        async with self.session_factory() as session:
+            stmt = (
+                select(DecisionModel)
+                .order_by(DecisionModel.decided_at.desc())
+                .limit(limit)
+                .options(
+                    selectinload(DecisionModel.draft).selectinload(DraftModel.diagnosis)
+                )
+            )
+            return list((await session.execute(stmt)).scalars().all())

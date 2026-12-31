@@ -70,3 +70,27 @@ def test_api_scan_and_decision_flow(tmp_path: Path):
         assert dec.status_code == 200
         assert dec.json()["action"] == "edit"
         assert dec.json()["edited_text"] == "Updated client note."
+
+        first_raw = scan_data["ranked_deals"][0]["raw_json"]
+        sim = client.post(
+            "/drafts/verify-preview",
+            json={
+                "raw_json": first_raw,
+                "summary": "Delivered 999,999 impressions at 88.50 CPM.",
+                "next_action": "Review floor.",
+                "client_note": "Checking.",
+            },
+        )
+        assert sim.status_code == 200
+        assert sim.json()["passed"] is False
+        assert "999,999" in sim.json()["unmatched_numbers"]
+        assert "88.50" in sim.json()["unmatched_numbers"]
+
+        scans_list = client.get("/scans")
+        assert scans_list.status_code == 200
+        assert any(s["id"] == scan_id for s in scans_list.json())
+
+        decs_list = client.get("/decisions")
+        assert decs_list.status_code == 200
+        assert len(decs_list.json()) == 1
+        assert decs_list.json()[0]["action"] == "edit"

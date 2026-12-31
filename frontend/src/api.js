@@ -33,3 +33,27 @@ export function submitDecision(draftId, action, editedText = null) {
     body: JSON.stringify({ action, edited_text: editedText }),
   });
 }
+
+export function verifyDraftPreview(rawJson, summary, nextAction, clientNote) {
+  return request("/drafts/verify-preview", {
+    method: "POST",
+    body: JSON.stringify({
+      raw_json: rawJson,
+      summary,
+      next_action: nextAction,
+      client_note: clientNote,
+    }),
+  });
+}
+
+export function listScans() {
+  return request("/scans");
+}
+
+export function listDecisions() {
+  return request("/decisions");
+}
+
+export function runSpeedBenchmark() {
+  return request("/benchmark/speed", { method: "POST" });
+}
